@@ -20,6 +20,7 @@ REF = CellError("#REF!")
 CYCLE = CellError("#CYCLE")
 VALUE = CellError("#VALUE!")
 NA = CellError("#N/A")
+ERROR = CellError("#ERROR!")
 
 Value = float | str | bool | CellError | None
 Lookup = Callable[[str], Value]
