@@ -172,6 +172,11 @@ def test_cells_referenced(text, expected):
     assert parse_formula(text).cells() == expected
 
 
+def test_range_ordered_cells_are_row_major():
+    assert Range("B2", "A1").ordered_cells() == ["A1", "B1", "A2", "B2"]
+    assert Range("Z1", "AA2").ordered_cells() == ["Z1", "AA1", "Z2", "AA2"]
+
+
 def test_cells_of_a_hand_built_tree():
     tree = BinOp("+", Call("SUM", (Range("A1", "A2"),)), Negate(Cell("C9")))
     assert tree.cells() == {"A1", "A2", "C9"}

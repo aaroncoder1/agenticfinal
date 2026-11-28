@@ -56,14 +56,17 @@ class Range:
     start: str
     end: str
 
-    def cells(self) -> frozenset[str]:
+    def ordered_cells(self) -> list[str]:
         c1, r1 = _split_ref(self.start)
         c2, r2 = _split_ref(self.end)
-        return frozenset(
+        return [
             _join_ref(c, r)
-            for c in range(min(c1, c2), max(c1, c2) + 1)
             for r in range(min(r1, r2), max(r1, r2) + 1)
-        )
+            for c in range(min(c1, c2), max(c1, c2) + 1)
+        ]
+
+    def cells(self) -> frozenset[str]:
+        return frozenset(self.ordered_cells())
 
 
 @dataclass(frozen=True)
