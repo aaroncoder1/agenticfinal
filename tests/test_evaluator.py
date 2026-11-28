@@ -228,10 +228,11 @@ def test_first_error_in_a_range_is_row_major():
     assert ev("SUM(A1:B2)", cells) is CYCLE
 
 
-def test_errors_in_direct_arguments_propagate_even_for_count():
+def test_errors_in_direct_arguments_propagate_except_for_count():
     assert ev("SUM(1/0)") is DIV0
-    assert ev("COUNT(1/0)") is DIV0
     assert ev("SUM(1,2,1/0)") is DIV0
+    assert ev("COUNT(1/0)") == 0.0
+    assert ev("COUNT(1,1/0,2)") == 2.0
 
 
 def test_errors_propagate_through_operators():

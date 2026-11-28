@@ -140,11 +140,11 @@ def _collect_numbers(
                     numbers.append(float(value))
             continue
         value = evaluate(arg, lookup)
+        if count_mode and isinstance(value, (CellError, str)):
+            continue
         if isinstance(value, CellError):
             return value
         if isinstance(value, str):
-            if count_mode:
-                continue
             return VALUE
         if value is not None:
             numbers.append(_to_number(value))
