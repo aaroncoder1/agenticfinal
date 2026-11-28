@@ -1,0 +1,14 @@
+case-insensitive eq,TRUE,case-insensitive lt,TRUE,ref vs lowercase,TRUE,,Hello,1,#VALUE!
+number vs text eq,FALSE,number lt text,TRUE,number lt bool,TRUE,,5,#DIV/0!,2
+blank eq empty text,TRUE,blank eq zero,TRUE,blank eq FALSE,TRUE,,,,
+IF 2 args false,FALSE,IF 2 args true,5,IF blank condition,2,,,,
+IF number condition,t,IF zero condition,f,IF text condition,#VALUE!,,,,
+SUM text cell,0,SUM text literal,#VALUE!,AVERAGE text cell,#DIV/0!,,,,
+COUNT text literal,0,COUNT text cell,0,COUNT error cell,0,,,,
+COUNT of divide by zero,0,SUM with divide by zero,#DIV/0!,,,,,,
+text plus number,#VALUE!,text times literal,#VALUE!,negate text,#VALUE!,,,,
+IF one arg,#N/A,IF four args,#N/A,,,,,,
+SUM two errors,#VALUE!,MAX two errors,#VALUE!,COUNT two errors,2,,,,
+DIV0 plus VALUE,#DIV/0!,VALUE plus DIV0,#VALUE!,text plus DIV0,#DIV/0!,,,,
+zero times negative,0,negated zero,0,zero over negative,0,,,,
+range plus one,#VALUE!,range as IF condition,#VALUE!,negated range,#VALUE!,,,,

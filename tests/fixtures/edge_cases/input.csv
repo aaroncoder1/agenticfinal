@@ -1,0 +1,14 @@
+case-insensitive eq,"=""abc""=""ABC""",case-insensitive lt,"=""abc""<""ABD""",ref vs lowercase,"=H1=""hello""",,Hello,1,"=""a""+1"
+number vs text eq,"=1=""1""",number lt text,"=1<""a""",number lt bool,=5<(1>0),,5,=1/0,2
+blank eq empty text,"=H3=""""",blank eq zero,=H3=0,blank eq FALSE,=H3=(1<0),,,,
+IF 2 args false,"=IF(1<0,5)",IF 2 args true,"=IF(1>0,5)",IF blank condition,"=IF(H3,1,2)",,,,
+IF number condition,"=IF(2,""t"",""f"")",IF zero condition,"=IF(0,""t"",""f"")",IF text condition,"=IF(""yes"",""t"",""f"")",,,,
+SUM text cell,=SUM(H1),SUM text literal,"=SUM(""a"")",AVERAGE text cell,=AVERAGE(H1),,,,
+COUNT text literal,"=COUNT(""a"")",COUNT text cell,=COUNT(H1),COUNT error cell,=COUNT(I2),,,,
+COUNT of divide by zero,=COUNT(1/0),SUM with divide by zero,"=SUM(1,2,1/0)",,,,,,
+text plus number,=H1+1,text times literal,"=""a""*2",negate text,=-H1,,,,
+IF one arg,=IF(1),IF four args,"=IF(1,2,3,4)",,,,,,
+SUM two errors,=SUM(I1:J2),MAX two errors,=MAX(I1:J2),COUNT two errors,=COUNT(I1:J2),,,,
+DIV0 plus VALUE,=I2+J1,VALUE plus DIV0,=J1+I2,text plus DIV0,=H1+I2,,,,
+zero times negative,=0*-5,negated zero,=-(5-5),zero over negative,=0/-5,,,,
+range plus one,=H2:H3+1,range as IF condition,"=IF(H2:H3,1,2)",negated range,=-H2:H3,,,,
