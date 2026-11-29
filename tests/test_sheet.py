@@ -153,6 +153,46 @@ def test_edit_that_creates_a_loop_does_not_raise_or_roll_back(mode):
     assert sheet.get_display("B1") == "#CYCLE"
 
 
+@pytest.mark.parametrize("mode", MODES)
+def test_get_text_returns_the_raw_text(mode):
+    sheet = Sheet(mode=mode)
+    sheet.set("a1", "=1+2")
+    sheet.set("B1", "hello")
+    assert sheet.get_text("A1") == "=1+2"
+    assert sheet.get_text("b1") == "hello"
+    assert sheet.get_text("Z9") == ""
+    sheet.clear("B1")
+    assert sheet.get_text("B1") == ""
+
+
+def test_cells_lists_only_non_blank_cells():
+    sheet = make(A1="1", B1="=A1", C1="x")
+    assert sheet.cells() == {"A1", "B1", "C1"}
+    sheet.clear("B1")
+    assert sheet.cells() == {"A1", "C1"}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_last_recalculated_names_the_cells_touched(mode):
+    sheet = Sheet(mode=mode)
+    for name, text in {"A1": "1", "B1": "=A1", "C1": "=5", "D1": "=B1+1"}.items():
+        sheet.set(name, text)
+    sheet.recalculate()
+    assert sheet.last_recalculated == {"A1", "B1", "C1", "D1"}
+    sheet.set("A1", "2")
+    sheet.recalculate()
+    expected = {"A1", "B1", "C1", "D1"} if mode == "full" else {"A1", "B1", "D1"}
+    assert sheet.last_recalculated == expected
+    assert len(sheet.last_recalculated) == sheet.last_recalc_count
+
+
+def test_is_error_is_true_only_for_error_values():
+    sheet = make(A1="=1/0", B1="=A1+1", C1="=C1", D1="text", E1="=1+", F1="5", G1="#CYCLE")
+    errors = {"A1": True, "B1": True, "C1": True, "E1": True}
+    for name in ["A1", "B1", "C1", "D1", "E1", "F1", "G1", "Z9"]:
+        assert sheet.is_error(name) == errors.get(name, False), name
+
+
 def test_unknown_mode_is_rejected():
     with pytest.raises(ValueError, match="Unknown mode"):
         Sheet(mode="bogus")

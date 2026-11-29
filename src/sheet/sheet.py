@@ -47,6 +47,7 @@ class Sheet:
             raise ValueError(f"Unknown mode {mode!r}; expected one of {MODES}")
         self.mode = mode
         self.last_recalc_count = 0
+        self._last_recalculated: frozenset[str] = frozenset()
         self._cells: dict[str, _Cell] = {}
         self._values: dict[str, Value] = {}
         self._deps: dict[str, set[str]] = {}
@@ -74,6 +75,20 @@ class Sheet:
 
     def clear(self, cell: str) -> None:
         self.set(cell, "")
+
+    def get_text(self, cell: str) -> str:
+        stored = self._cells.get(_check_name(cell))
+        return stored.text if stored else ""
+
+    def cells(self) -> frozenset[str]:
+        return frozenset(self._cells)
+
+    @property
+    def last_recalculated(self) -> frozenset[str]:
+        return self._last_recalculated
+
+    def is_error(self, cell: str) -> bool:
+        return isinstance(self._values.get(_check_name(cell)), CellError)
 
     def dependencies_of(self, cell: str) -> frozenset[str]:
         return frozenset(self._deps.get(_check_name(cell), ()))
@@ -109,6 +124,7 @@ class Sheet:
                     self._values[ref] = value
         self._dirty.clear()
         self.last_recalc_count = len(affected)
+        self._last_recalculated = frozenset(affected)
 
     def get_display(self, cell: str) -> str:
         return _format(self._values.get(_check_name(cell)))
