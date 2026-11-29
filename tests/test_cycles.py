@@ -127,6 +127,18 @@ def test_untaken_if_branch_still_counts_as_depending_on_the_loop(mode):
     assert sheet.get_display("C1") == "#CYCLE"
 
 
+# Known limitation: Google Sheets returns 5 here, because IF never evaluates the
+# untaken branch, so B1 never actually reads the loop. We show #CYCLE because
+# dependencies are static, taken from the formula text (parser cells()), and
+# every branch of an IF counts. Matching Sheets would need dependencies that
+# depend on values. strict=True makes this fail loudly if the behavior changes.
+@pytest.mark.xfail(strict=True, reason="dependencies are static, from formula text")
+@pytest.mark.parametrize("mode", MODES)
+def test_sheets_ignores_a_loop_in_the_untaken_if_branch(mode):
+    sheet = make(mode, A1="=A1", B1="=IF(1>0,5,A1)")
+    assert shown(sheet, "A1", "B1") == ["#CYCLE", "5"]
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_cell_depending_on_a_loop_recovers_when_it_stops_reading_it(mode):
     sheet = make(mode, A1="=B1", B1="=A1", C1="=A1+1")
