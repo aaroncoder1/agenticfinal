@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from sheet import Sheet
+from sheet.parser import parse_formula
 
 MODES = ["incremental", "full"]
 GRADE_INPUT = Path(__file__).parent / "fixtures" / "grade_calculator" / "input.csv"
@@ -176,27 +177,30 @@ def cell_name(col, row):
     return f"{chr(65 + col)}{row + 1}"
 
 
-def random_expr(rng, row, col, depth):
-    k = row * COLS + col
+def random_expr(rng, row, col, depth, free=False):
+    # free=False: only earlier cells (row-major) are referenced, so no cycles.
+    # free=True: any cell may be referenced, so loops are likely.
+    limit = ROWS * COLS if free else row * COLS + col
+    rows = ROWS if free else row
 
     def ref():
-        i = rng.randrange(k)
+        i = rng.randrange(limit)
         return cell_name(i % COLS, i // COLS)
 
     def atom():
-        if k > 0 and rng.random() < 0.6:
+        if limit > 0 and rng.random() < 0.6:
             return ref()
         return str(rng.choice([0, 1, 2, 3, 7, 10, 2.5]))
 
     def rect():
-        r1, r2 = sorted(rng.randrange(row) for _ in range(2))
+        r1, r2 = sorted(rng.randrange(rows) for _ in range(2))
         c1, c2 = sorted(rng.randrange(COLS) for _ in range(2))
         return f"{cell_name(c1, r1)}:{cell_name(c2, r2)}"
 
     def aggregate(d):
         func = rng.choice(["SUM", "AVERAGE", "MIN", "MAX", "COUNT"])
         args = [
-            rect() if row > 0 and rng.random() < 0.5 else expr(d - 1)
+            rect() if rows > 0 and rng.random() < 0.5 else expr(d - 1)
             for _ in range(rng.randint(1, 3))
         ]
         return f"{func}({','.join(args)})"
@@ -217,8 +221,7 @@ def random_expr(rng, row, col, depth):
     return expr(depth)
 
 
-def random_content(rng, col, row):
-    # Formulas only reference earlier cells in row-major order, so no cycles.
+def random_content(rng, col, row, free=False):
     roll = rng.random()
     if roll < 0.15:
         return ""
@@ -226,43 +229,85 @@ def random_content(rng, col, row):
         return str(rng.choice([0, 1, 2, 3, 5, 8, 13, -4, 2.5]))
     if roll < 0.45:
         return rng.choice(["x", "hello", "Yes"])
-    return "=" + random_expr(rng, row, col, 3)
+    if free and rng.random() < 0.4:
+        return str(rng.choice([1, 2, 3, 5]))
+    return "=" + random_expr(rng, row, col, 3, free)
 
 
-@pytest.mark.parametrize("seed", range(8))
-def test_incremental_matches_full_after_random_edits(seed):
+def expected_cycle_cells(texts):
+    """Cells on a loop or reading one, by plain graph reachability."""
+    deps = {
+        name: parse_formula(text[1:]).cells()
+        for name, text in texts.items()
+        if text.startswith("=")
+    }
+
+    def reaches(start, target):
+        seen, stack = set(), list(deps.get(start, ()))
+        while stack:
+            node = stack.pop()
+            if node == target:
+                return True
+            if node not in seen:
+                seen.add(node)
+                stack.extend(deps.get(node, ()))
+        return False
+
+    on_loop = {name for name in deps if reaches(name, name)}
+    return {name for name in deps if name in on_loop or any(reaches(name, c) for c in on_loop)}
+
+
+def run_random_edits(seed, free):
     rng = random.Random(seed)
     names = [cell_name(c, r) for r in range(ROWS) for c in range(COLS)]
     texts = {}
     sheet = Sheet(mode="incremental")
+    cycle_cells_seen = 0
 
     def edit():
         col, row = rng.randrange(COLS), rng.randrange(ROWS)
-        text = random_content(rng, col, row)
+        text = random_content(rng, col, row, free)
         texts[cell_name(col, row)] = text
         sheet.set(cell_name(col, row), text)
 
-    def assert_matches_fresh_full_recalculation():
+    def assert_correct():
+        nonlocal cycle_cells_seen
         oracle = Sheet(mode="full")
         for name, text in texts.items():
             oracle.set(name, text)
         oracle.recalculate()
+        cycles = expected_cycle_cells(texts)
+        cycle_cells_seen += len(cycles)
         for name in names:
             assert sheet.get_display(name) == oracle.get_display(name), (
+                f"{name}: {texts.get(name)!r}"
+            )
+            assert (sheet.get_display(name) == "#CYCLE") == (name in cycles), (
                 f"{name}: {texts.get(name)!r}"
             )
 
     for _ in range(COLS * ROWS * 2):
         edit()
     sheet.recalculate()
-    assert_matches_fresh_full_recalculation()
+    assert_correct()
 
     for _ in range(150):
         for _ in range(rng.randint(1, 3)):
             edit()
         sheet.recalculate()
         assert sheet.last_recalc_count <= COLS * ROWS
-        assert_matches_fresh_full_recalculation()
+        assert_correct()
+    return cycle_cells_seen
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_incremental_matches_full_after_random_edits(seed):
+    assert run_random_edits(seed, free=False) == 0
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_incremental_matches_full_and_graph_oracle_with_random_loops(seed):
+    assert run_random_edits(seed, free=True) > 0
 
 
 # ---- long chain ------------------------------------------------------------

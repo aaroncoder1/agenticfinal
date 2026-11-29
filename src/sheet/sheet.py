@@ -4,7 +4,7 @@ import re
 from collections import deque
 from dataclasses import dataclass
 
-from .evaluator import ERROR, REF, CellError, Value, evaluate
+from .evaluator import CYCLE, ERROR, REF, CellError, Value, evaluate
 from .parser import Node, ParseError, parse_formula
 from .tokenizer import TokenizeError
 
@@ -12,11 +12,6 @@ MODES = ("incremental", "full")
 
 _CELL_NAME = re.compile(r"[A-Z]+[1-9][0-9]*")
 _NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
-_MAX_NAMES_SHOWN = 10
-
-
-class CircularReferenceError(Exception):
-    pass
 
 
 @dataclass
@@ -89,9 +84,10 @@ class Sheet:
     def recalculate(self) -> None:
         full = self.mode == "full"
         affected = set(self._cells) if full else self._downstream(self._dirty)
-        order = self._topological_order(affected)
         base = {} if full else self._values
-        computed: dict[str, Value] = {}
+        poisoned = set() if full else self._poisoned(affected, base)
+        order = self._topological_order(affected - poisoned)
+        computed: dict[str, Value] = dict.fromkeys(affected.difference(order), CYCLE)
 
         def lookup(ref: str) -> Value:
             if not _CELL_NAME.fullmatch(ref):
@@ -112,7 +108,7 @@ class Sheet:
                 else:
                     self._values[ref] = value
         self._dirty.clear()
-        self.last_recalc_count = len(order)
+        self.last_recalc_count = len(affected)
 
     def get_display(self, cell: str) -> str:
         return _format(self._values.get(_check_name(cell)))
@@ -143,10 +139,29 @@ class Sheet:
                     pending.append(user)
         return affected
 
-    def _topological_order(self, affected: set[str]) -> list[str]:
-        waiting = {
-            ref: sum(1 for dep in self._deps.get(ref, ()) if dep in affected)
+    def _poisoned(self, affected: set[str], base: dict[str, Value]) -> set[str]:
+        # Affected cells that read an unaffected cell already marked #CYCLE,
+        # plus everything affected downstream of them.
+        poisoned = {
+            ref
             for ref in affected
+            if any(dep not in affected and base.get(dep) == CYCLE for dep in self._deps.get(ref, ()))
+        }
+        pending = list(poisoned)
+        while pending:
+            ref = pending.pop()
+            for user in self._dependents.get(ref, ()):
+                if user in affected and user not in poisoned:
+                    poisoned.add(user)
+                    pending.append(user)
+        return poisoned
+
+    def _topological_order(self, cells: set[str]) -> list[str]:
+        # Cells in a loop, or downstream of one, never become ready and are
+        # left out of the returned order.
+        waiting = {
+            ref: sum(1 for dep in self._deps.get(ref, ()) if dep in cells)
+            for ref in cells
         }
         ready = deque(ref for ref, count in waiting.items() if count == 0)
         order: list[str] = []
@@ -154,16 +169,10 @@ class Sheet:
             ref = ready.popleft()
             order.append(ref)
             for user in self._dependents.get(ref, ()):
-                if user in affected:
+                if user in cells:
                     waiting[user] -= 1
                     if waiting[user] == 0:
                         ready.append(user)
-        if len(order) < len(affected):
-            stuck = sorted(affected.difference(order))
-            shown = ", ".join(stuck[:_MAX_NAMES_SHOWN])
-            if len(stuck) > _MAX_NAMES_SHOWN:
-                shown += f" and {len(stuck) - _MAX_NAMES_SHOWN} more"
-            raise CircularReferenceError(f"Circular reference involving: {shown}")
         return order
 
     def _compute(self, ref: str, lookup) -> Value:
