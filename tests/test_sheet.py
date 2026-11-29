@@ -112,29 +112,58 @@ def test_unparseable_formula_propagates_to_dependents():
     assert make(A1="=1+", B1="=A1+1").get_display("B1") == "#ERROR!"
 
 
-def test_self_reference_raises_circular_error():
-    sheet = Sheet()
+@pytest.mark.parametrize("mode", ["incremental", "full"])
+def test_self_reference_raises_circular_error(mode):
+    sheet = Sheet(mode=mode)
     sheet.set("A1", "=A1")
-    with pytest.raises(CircularReferenceError, match="A1 -> A1"):
+    with pytest.raises(CircularReferenceError, match="involving: A1$"):
         sheet.recalculate()
 
 
-def test_loop_raises_circular_error_naming_the_path():
-    sheet = Sheet()
+@pytest.mark.parametrize("mode", ["incremental", "full"])
+def test_loop_raises_circular_error_naming_its_cells(mode):
+    sheet = Sheet(mode=mode)
     sheet.set("A1", "=B1")
     sheet.set("B1", "=C1")
     sheet.set("C1", "=A1+1")
-    with pytest.raises(CircularReferenceError, match="A1 -> B1 -> C1 -> A1"):
+    with pytest.raises(CircularReferenceError, match="involving: A1, B1, C1$"):
         sheet.recalculate()
 
 
-def test_dependent_of_a_loop_also_raises():
-    sheet = Sheet()
+@pytest.mark.parametrize("mode", ["incremental", "full"])
+def test_dependent_of_a_loop_is_named_too(mode):
+    sheet = Sheet(mode=mode)
     sheet.set("D1", "=A1+1")
     sheet.set("A1", "=B1")
     sheet.set("B1", "=A1")
-    with pytest.raises(CircularReferenceError, match="A1 -> B1 -> A1"):
+    with pytest.raises(CircularReferenceError, match="involving: A1, B1, D1$"):
         sheet.recalculate()
+
+
+@pytest.mark.parametrize("mode", ["incremental", "full"])
+def test_edit_that_creates_a_loop_raises_and_keeps_old_values(mode):
+    sheet = Sheet(mode=mode)
+    sheet.set("A1", "1")
+    sheet.set("B1", "=A1+1")
+    sheet.recalculate()
+    sheet.set("A1", "=B1")
+    with pytest.raises(CircularReferenceError, match="involving: A1, B1$"):
+        sheet.recalculate()
+    assert sheet.get_display("A1") == "1"
+    assert sheet.get_display("B1") == "2"
+
+
+def test_long_cycle_message_is_truncated():
+    sheet = Sheet()
+    for i in range(1, 16):
+        sheet.set(f"A{i}", f"=A{i % 15 + 1}")
+    with pytest.raises(CircularReferenceError, match="and 5 more$"):
+        sheet.recalculate()
+
+
+def test_unknown_mode_is_rejected():
+    with pytest.raises(ValueError, match="Unknown mode"):
+        Sheet(mode="bogus")
 
 
 def test_failed_recalculate_keeps_previous_values():
