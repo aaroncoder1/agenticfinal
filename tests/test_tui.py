@@ -43,8 +43,18 @@ async def type_over(pilot, text):
     await pilot.pause()
 
 
+def click_offset(app, name):
+    """Pixel offset inside the grid of a cell's middle, whatever the column widths."""
+    grid = app.query_one(DataTable)
+    letters = name.rstrip("0123456789")
+    row = int(name[len(letters):])
+    widths = [c.get_render_width(grid) for c in grid.columns.values()]
+    col = col_index(letters)
+    return (grid._row_label_column_width + sum(widths[:col]) + 2, row)
+
+
 def status(app):
-    return app.query_one("#status", Static).content
+    return str(app.query_one("#status", Static).content)
 
 
 def shown(app, row, col):
@@ -93,11 +103,11 @@ def test_mouse_click_moves_the_cursor_without_editing(grades):
     async def scenario():
         app = SheetApp(grades)
         async with app.run_test(size=(200, 40)) as pilot:
-            await pilot.click(DataTable, offset=(20, 3))
+            await pilot.click(DataTable, offset=click_offset(app, "B3"))
             await pilot.pause()
             assert app.selected == "B3"
             assert not app.editing
-            await pilot.click(DataTable, offset=(60, 6))
+            await pilot.click(DataTable, offset=click_offset(app, "E6"))
             await pilot.pause()
             assert app.selected == "E6"
             assert app.query_one("#formula", Input).value == "62"  # Dan's Quiz1
@@ -171,7 +181,7 @@ def test_enter_edits_but_a_click_alone_does_not(grades):
     async def scenario():
         app = SheetApp(grades)
         async with app.run_test(size=(200, 40)) as pilot:
-            await pilot.click(DataTable, offset=(20, 3))
+            await pilot.click(DataTable, offset=click_offset(app, "B3"))
             await pilot.pause()
             assert not app.editing
             await pilot.press("enter")
@@ -283,10 +293,133 @@ def test_clicking_another_cell_during_an_edit_cancels_it(grades):
             await goto(pilot, "B3")
             await pilot.press("enter", "9")
             assert app.editing
-            await pilot.click(DataTable, offset=(60, 6))
+            await pilot.click(DataTable, offset=click_offset(app, "E6"))
             await pilot.pause()
             assert not app.editing
             assert app.selected == "E6"
             assert app.sheet.get_text("B3") == "95"
+
+    run(scenario)
+
+
+def test_typing_on_a_cell_starts_an_edit_replacing_its_contents(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "B3")
+            await pilot.press("7", "0")
+            assert app.editing
+            assert app.query_one("#formula", Input).value == "70"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.sheet.get_text("B3") == "70"
+            assert not app.editing
+            assert app.selected == "B4"  # Enter moves down
+            assert isinstance(app.focused, DataTable)
+
+    run(scenario)
+
+
+def test_typing_a_formula_and_tab_moves_right(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "N3")
+            await pilot.press(*"=B3+C3", "tab")
+            await pilot.pause()
+            assert app.sheet.get_text("N3") == "=B3+C3"
+            assert shown(app, 2, 13).plain == "195"
+            assert app.selected == "N3"  # already the last column, so Tab stays put
+            assert not app.editing
+
+    run(scenario)
+
+
+def test_f2_edits_existing_text_keeping_it(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "I3")
+            await pilot.press("f2")
+            assert app.editing
+            assert app.query_one("#formula", Input).value == "=AVERAGE(B3:D3)"
+
+    run(scenario)
+
+
+def test_clicking_the_formula_bar_starts_an_edit(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "I3")
+            await pilot.click("#formula")
+            await pilot.pause()
+            assert app.editing
+            assert isinstance(app.focused, Input)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not app.editing
+
+    run(scenario)
+
+
+def test_delete_clears_the_cell_and_recalculates(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "B3")
+            await pilot.press("delete")
+            await pilot.pause()
+            assert app.sheet.get_text("B3") == ""
+            assert shown(app, 2, 1).plain == ""
+            assert status(app) == "Recalculated 9 of 110 cells"
+
+    run(scenario)
+
+
+def test_bad_formula_shows_an_error_in_the_cell_and_status(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "B3")
+            await type_over(pilot, "=1/0")
+            assert shown(app, 2, 1).plain == "#DIV/0!"
+            assert "B3 shows #DIV/0!" in status(app)
+
+    run(scenario)
+
+
+def test_unsaved_changes_mark_the_title_and_guard_quit(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            assert not app.dirty
+            await goto(pilot, "B3")
+            await type_over(pilot, "0")
+            assert app.dirty
+            assert "unsaved" in str(app.query_one("#title", Static).content)
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+            assert app.return_code is None
+            assert "Unsaved changes" in status(app)
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            assert not app.dirty
+            assert "unsaved" not in str(app.query_one("#title", Static).content)
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+            assert app.return_code == 0
+
+    run(scenario)
+
+
+def test_long_decimals_are_rounded_and_numbers_right_aligned(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            assert app.sheet.get_display("I5") == "72.33333333333333"
+            assert shown(app, 4, 8).plain == "72.3333"
+            assert shown(app, 4, 8).justify == "right"
+            assert shown(app, 4, 0).justify == "left"
 
     run(scenario)

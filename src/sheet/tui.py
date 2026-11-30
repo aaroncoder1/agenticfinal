@@ -2,11 +2,13 @@ import re
 from pathlib import Path
 
 from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.coordinate import Coordinate
-from textual.widgets import DataTable, Footer, Header, Input, Label, Static
+from textual.message import Message
+from textual.widgets import DataTable, Input, Label, Static
 
 from .files import cell_name, col_index, col_name, load_csv, save_csv
 
@@ -22,32 +24,118 @@ LEGEND = (
     "[bold red]#ERR[/] error"
 )
 
+HINTS = "type to edit  [b]Enter[/b] edit  [b]Del[/b] clear  [b]^S[/b] save  [b]^Q[/b] quit"
+
 _NAME = re.compile(r"([A-Z]+)([0-9]+)")
+_NUMBER = re.compile(r"-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+
+
+def pretty(display: str) -> str:
+    """Round long decimals for the grid; the formula bar still shows exact text."""
+    if not _NUMBER.fullmatch(display):
+        return display
+    value = float(display)
+    if value.is_integer():
+        return display
+    short = f"{value:.4f}".rstrip("0").rstrip(".")
+    return short if short not in ("0", "-0") else display
+
+
+class FormulaInput(Input):
+    """The editor: Enter commits downward, Tab commits rightward."""
+
+    BINDINGS = [
+        Binding("enter", "commit(1, 0)", show=False),
+        Binding("tab", "commit(0, 1)", show=False),
+        Binding("shift+tab", "commit(0, -1)", show=False),
+    ]
+
+    class Committed(Message):
+        def __init__(self, value: str, down: int, right: int) -> None:
+            super().__init__()
+            self.value = value
+            self.down = down
+            self.right = right
+
+    def action_commit(self, down: int, right: int) -> None:
+        self.post_message(self.Committed(self.value, down, right))
+
+    def on_focus(self) -> None:
+        self.app.begin_edit()
+
+    def on_blur(self) -> None:
+        self.app.abandon_edit()
 
 
 class Grid(DataTable):
-    BINDINGS = [Binding("enter", "edit", "Edit")]
+    BINDINGS = [
+        Binding("enter", "edit", "Edit", show=False),
+        Binding("f2", "edit", "Edit", show=False),
+        Binding("delete", "clear", "Clear", show=False),
+        Binding("backspace", "clear", "Clear", show=False),
+    ]
 
     def action_edit(self) -> None:
         self.app.begin_edit()
 
+    def action_clear(self) -> None:
+        self.app.clear_selected()
+
+    def on_key(self, event: events.Key) -> None:
+        if event.is_printable and event.character:
+            event.stop()
+            event.prevent_default()
+            self.app.begin_edit(replace_with=event.character)
+
 
 class SheetApp(App):
+    ENABLE_COMMAND_PALETTE = False
     CSS = """
-    #formula-bar { height: 3; }
-    #cell-name { width: 8; height: 3; content-align: center middle; text-style: bold; }
-    #formula { width: 1fr; }
-    #grid { height: 1fr; }
-    #legend { height: 1; padding: 0 1; }
-    #status { height: 1; padding: 0 1; background: $boost; }
+    SheetApp { background: #0f111a; color: #c8cde0; }
+
+    #titlebar { height: 1; padding: 0 2; background: #161925; }
+    #title { width: 1fr; color: #7aa2f7; text-style: bold; }
+    #hints { width: auto; color: #6c7086; }
+
+    #formula-bar { height: 3; padding: 0 1; }
+    #cell-name {
+        width: 9; height: 3; border: round #3b4261;
+        content-align: center middle; color: #7aa2f7; text-style: bold;
+    }
+    #fx { width: 5; height: 3; content-align: center middle; color: #565f89; text-style: italic; }
+    #formula {
+        width: 1fr; height: 3; border: round #3b4261;
+        background: #0f111a; color: #e6e9f5; padding: 0 1;
+    }
+    #formula:focus { border: round #7aa2f7; background: #0f111a; }
+    #formula-bar.editing #cell-name { border: round #e0af68; color: #e0af68; }
+    #formula-bar.editing #formula { border: round #e0af68; }
+
+    #grid {
+        height: 1fr; background: #0f111a; scrollbar-size-vertical: 1;
+        scrollbar-size-horizontal: 1; scrollbar-background: #0f111a;
+        scrollbar-color: #2a2f45; scrollbar-color-hover: #3b4261;
+        scrollbar-corner-color: #0f111a;
+    }
+    #grid > .datatable--header { background: #161925; color: #7f849c; text-style: bold; }
+    #grid > .datatable--header-cursor { background: #232842; color: #7aa2f7; }
+    #grid > .datatable--header-hover { background: #1c2030; color: #7f849c; }
+    #grid > .datatable--fixed { background: #161925; color: #565f89; }
+    #grid > .datatable--fixed-cursor { background: #232842; color: #7aa2f7; }
+    #grid > .datatable--cursor { background: #3d59a1; color: #ffffff; text-style: bold; }
+    #grid > .datatable--hover { background: #1c2030; }
+
+    #legend { height: 1; padding: 0 2; background: #161925; color: #7f849c; }
+    #status { height: 1; padding: 0 2; background: #0f111a; color: #9aa5ce; }
     """
     BINDINGS = [
-        Binding("escape", "cancel_edit", "Cancel"),
-        Binding("ctrl+s", "save", "Save"),
-        Binding("ctrl+q", "quit", "Quit"),
+        Binding("escape", "cancel_edit", "Cancel", show=False),
+        Binding("ctrl+s", "save", "Save", show=False),
+        Binding("ctrl+q", "request_quit", "Quit", show=False),
     ]
     FLASH_SECONDS = 1.0
-    COLUMN_WIDTH = 11
+    MIN_COLUMN_WIDTH = 8
+    MAX_COLUMN_WIDTH = 22
 
     def __init__(self, path: str | Path, mode: str = "incremental") -> None:
         super().__init__()
@@ -57,6 +145,8 @@ class SheetApp(App):
         self.cols = max(data_cols + 2, 8)
         self.selected = "A1"
         self.editing = False
+        self.dirty = False
+        self._quit_armed = False
         self.precedents: frozenset[str] = frozenset()
         self.dependents: frozenset[str] = frozenset()
         self.flashed: frozenset[str] = frozenset()
@@ -64,20 +154,23 @@ class SheetApp(App):
         self._flash_timer = None
 
     def compose(self) -> ComposeResult:
-        yield Header()
+        with Horizontal(id="titlebar"):
+            yield Static("", id="title")
+            yield Static(HINTS, id="hints")
         with Horizontal(id="formula-bar"):
             yield Label("A1", id="cell-name")
-            yield Input(id="formula", disabled=True)
+            yield Label("fx", id="fx")
+            yield FormulaInput(id="formula", select_on_focus=False)
         yield Grid(id="grid", cursor_type="cell")
         yield Static(LEGEND, id="legend")
         yield Static("", id="status")
-        yield Footer()
 
     def on_mount(self) -> None:
         self.title = f"Sheet - {self.path.name}"
+        self._update_title()
         grid = self.query_one(Grid)
         for c in range(self.cols):
-            grid.add_column(col_name(c), key=col_name(c), width=self.COLUMN_WIDTH)
+            grid.add_column(col_name(c), key=col_name(c), width=self._column_width(c))
         for r in range(self.rows):
             grid.add_row(
                 *(self.cell_text(cell_name(r, c)) for c in range(self.cols)),
@@ -91,6 +184,17 @@ class SheetApp(App):
             f"({self.rows} rows x {self.cols} columns shown)"
         )
 
+    def _column_width(self, col: int) -> int:
+        widest = max(
+            (len(pretty(self.sheet.get_display(cell_name(r, col)))) for r in range(self.rows)),
+            default=0,
+        )
+        return max(self.MIN_COLUMN_WIDTH, min(widest + 2, self.MAX_COLUMN_WIDTH))
+
+    def _update_title(self) -> None:
+        mark = "  [#e0af68]●[/] unsaved" if self.dirty else ""
+        self.query_one("#title", Static).update(f"▍Sheet  [dim]{self.path.name}[/]{mark}")
+
     def cell_text(self, name: str) -> Text:
         style = ""
         if name in self.flashed:
@@ -99,7 +203,10 @@ class SheetApp(App):
             style = PRECEDENT_STYLE
         elif name in self.dependents:
             style = DEPENDENT_STYLE
-        text = Text(self.sheet.get_display(name), style=style, no_wrap=True)
+        display = self.sheet.get_display(name)
+        shown = pretty(display)
+        justify = "right" if _NUMBER.fullmatch(display) else "left"
+        text = Text(shown, style=style, no_wrap=True, overflow="ellipsis", justify=justify)
         if self.sheet.is_error(name):
             text.stylize(ERROR_STYLE)
         return text
@@ -139,43 +246,68 @@ class SheetApp(App):
         coord = event.coordinate
         self._select(cell_name(coord.row, coord.column))
 
-    def begin_edit(self) -> None:
+    def begin_edit(self, replace_with: str | None = None) -> None:
         if self.editing:
             return
         self.editing = True
+        self._quit_armed = False
+        self.query_one("#formula-bar").add_class("editing")
         box = self.query_one("#formula", Input)
-        box.disabled = False
-        box.value = self.sheet.get_text(self.selected)
+        box.value = self.sheet.get_text(self.selected) if replace_with is None else replace_with
         box.focus()
         box.cursor_position = len(box.value)
-        self._set_status(f"Editing {self.selected}: Enter to save, Esc to cancel")
+        self._set_status(
+            f"Editing {self.selected}: Enter to save, Tab to save and go right, Esc to cancel"
+        )
 
     def _end_edit(self) -> None:
         self.editing = False
-        box = self.query_one("#formula", Input)
-        box.value = self.sheet.get_text(self.selected)
-        box.disabled = True
+        self.query_one("#formula-bar").remove_class("editing")
+        self.query_one("#formula", Input).value = self.sheet.get_text(self.selected)
         self.query_one(Grid).focus()
 
-    def action_cancel_edit(self) -> None:
+    def abandon_edit(self) -> None:
         if self.editing:
             self._end_edit()
             self._set_status(f"Edit of {self.selected} cancelled")
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
+    def action_cancel_edit(self) -> None:
+        self.abandon_edit()
+
+    def on_formula_input_committed(self, event: FormulaInput.Committed) -> None:
         if not self.editing:
             return
         name = self.selected
         self._end_edit()
-        self.sheet.set(name, event.value)
+        self._apply(name, event.value)
+        self._move(event.down, event.right)
+
+    def clear_selected(self) -> None:
+        if not self.editing:
+            self._apply(self.selected, "")
+
+    def _apply(self, name: str, text: str) -> None:
+        if text != self.sheet.get_text(name):
+            self.dirty = True
+            self._update_title()
+        self.sheet.set(name, text)
         self.sheet.recalculate()
         recalculated = self.sheet.last_recalculated
-        self._set_status(
+        message = (
             f"Recalculated {self.sheet.last_recalc_count} of "
             f"{len(self.sheet.cells())} cells"
         )
+        if self.sheet.is_error(name):
+            message += f"  |  {name} shows {self.sheet.get_display(name)}"
+        self._set_status(message)
         self._select(name)
         self._flash(recalculated)
+
+    def _move(self, down: int, right: int) -> None:
+        grid = self.query_one(Grid)
+        row = min(max(grid.cursor_row + down, 0), self.rows - 1)
+        col = min(max(grid.cursor_column + right, 0), self.cols - 1)
+        grid.move_cursor(row=row, column=col)
 
     def _flash(self, names: frozenset[str]) -> None:
         if self._flash_timer is not None:
@@ -193,4 +325,14 @@ class SheetApp(App):
 
     def action_save(self) -> None:
         save_csv(self.sheet, self.path)
+        self.dirty = False
+        self._quit_armed = False
+        self._update_title()
         self._set_status(f"Saved {len(self.sheet.cells())} cells to {self.path.name}")
+
+    def action_request_quit(self) -> None:
+        if self.dirty and not self._quit_armed:
+            self._quit_armed = True
+            self._set_status("Unsaved changes: Ctrl+S to save, or Ctrl+Q again to quit anyway")
+            return
+        self.exit()
