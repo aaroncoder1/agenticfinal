@@ -15,11 +15,23 @@ pip install -e ".[dev]"
 
 ## Usage
 
-Open the demo spreadsheet in the terminal UI:
+Try the demo spreadsheet in the terminal UI:
 
 ```
-python -m sheet examples/grades.csv
+python -m sheet --demo
 ```
+
+This copies `examples/grades.csv` to `demo/grades.csv` (creating `demo/` if
+needed and overwriting any earlier copy, so every demo starts fresh), then
+opens that copy. `Ctrl+S` saves into the copy and never touches the original
+example. To pick up where you left off, reopen the saved copy (note that
+`--demo` itself always starts over):
+
+```
+python -m sheet demo/grades.csv
+```
+
+`demo/` is in `.gitignore`. Open any other CSV by passing its path.
 
 Print the computed grid as plain text and exit (handy for scripts):
 
@@ -37,9 +49,9 @@ twice if there are unsaved changes; use `F10` where the terminal swallows
 (blue) and the cells that use it (amber); cells recalculated by an edit flash
 yellow, and errors such as `#CYCLE` show in red.
 
-`Ctrl+S` overwrites the file you opened. Always open a copy such as
-`examples/grades.csv`, never a file under `tests/fixtures/`, which is
-read-only ground truth.
+`Ctrl+S` overwrites the file you opened, so use `--demo` (or a copy of your
+own) rather than opening `examples/grades.csv` directly, and never open a
+file under `tests/fixtures/`, which is read-only ground truth.
 
 Run the tests:
 
