@@ -1,0 +1,40 @@
+eval() vs the hand-written parser
+
+1. A formula that is really Python
+----------------------------------
+Cell text:  =__import__('os').getcwd()
+
+eval():     EXECUTED. Python imported os and returned '/Users/asolanki/Downloads/agentic_software_engineering/agenticfinal'
+parser:     REJECTED before evaluation: Unexpected character '_' at position 0
+Sheet:      A1 displays '#ERROR!'; no code ran
+
+Other payloads (not run through eval; our parser's verdict only):
+  open('/etc/passwd').read()                    REJECTED  Unknown name 'open' at position 0
+  __import__('os').system('echo hi')            REJECTED  Unexpected character '_' at position 0
+  ().__class__.__bases__[0].__subclasses__()    REJECTED  Unexpected character '.' at position 2
+  exec('import os')                             REJECTED  Unknown name 'exec' at position 0
+
+2. Which cells does a formula use?
+----------------------------------
+Cell text:  =A1*(B2+3)
+
+parser:     cells() -> ['A1', 'B2']
+eval():     NameError: name 'A1' is not defined  (eval returns a value, never a list of cells)
+
+Workarounds for eval(), and where they stop working:
+  compile().co_names  on A1*(B2+3):       ['A1', 'B2']
+  spy namespace       on A1*(B2+3):       value 4, names looked up: ['A1', 'B2']
+
+  A range, =SUM(A1:B3)
+    parser:                6 cells ['A1', 'A2', 'A3', 'B1', 'B2', 'B3']
+    compile().co_names:    SyntaxError: invalid syntax
+
+  A branch that is never taken, =IF(1>0,5,A1) (Python spelling: 5 if 1 > 0 else A1)
+    parser:                ['A1']
+    spy namespace:         value 5, names looked up: []
+
+Summary: eval() ran attacker-chosen code, and returns only a value.
+Its workarounds find plain names but not ranges (A1:B3 is a syntax
+error), and tracing at run time misses branches that are never taken.
+The parser rejected the code at tokenization and lists every cell a
+formula mentions, ranges included, before anything is computed.
