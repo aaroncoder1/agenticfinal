@@ -286,6 +286,35 @@ def test_ctrl_q_quits(grades):
     run(scenario)
 
 
+def test_f10_quits_like_ctrl_q_with_the_same_unsaved_guard(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            assert "F10" in str(app.query_one("#hints", Static).content)
+            await goto(pilot, "B3")
+            await type_over(pilot, "0")
+            await pilot.press("f10")
+            await pilot.pause()
+            assert app.return_code is None
+            assert "Unsaved changes" in status(app)
+            await pilot.press("f10")
+            await pilot.pause()
+            assert app.return_code == 0
+
+    run(scenario)
+
+
+def test_f10_quits_a_clean_sheet_immediately(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await pilot.press("f10")
+            await pilot.pause()
+            assert app.return_code == 0
+
+    run(scenario)
+
+
 def test_clicking_another_cell_during_an_edit_cancels_it(grades):
     async def scenario():
         app = SheetApp(grades)
@@ -421,5 +450,74 @@ def test_long_decimals_are_rounded_and_numbers_right_aligned(grades):
             assert shown(app, 4, 8).plain == "72.3333"
             assert shown(app, 4, 8).justify == "right"
             assert shown(app, 4, 0).justify == "left"
+
+    run(scenario)
+
+
+def test_ctrl_z_undoes_edits_in_order_and_ctrl_y_redoes(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await pilot.press("ctrl+z")
+            assert status(app) == "Nothing to undo"
+
+            await goto(pilot, "B3")
+            await type_over(pilot, "0")
+            await pilot.press("up", "up", "up")  # Enter left us on B4; wander off to B1
+            await type_over(pilot, "Hw")
+            await pilot.press("ctrl+z")
+            await pilot.pause()
+            assert app.sheet.get_text("B1") == "HW1"
+            assert app.selected == "B1"
+            assert status(app).startswith("Undid B1  |  Recalculated")
+
+            await pilot.press("ctrl+z")
+            await pilot.pause()
+            assert app.sheet.get_text("B3") == "95"
+            assert app.selected == "B3"  # jumps to the restored cell
+            assert shown(app, 2, 11).plain == "A"  # L3 recalculated back to A
+            assert status(app) == "Undid B3  |  Recalculated 9 of 111 cells"
+
+            await pilot.press("ctrl+z")
+            assert status(app) == "Nothing to undo"
+
+            await pilot.press("ctrl+y")
+            await pilot.pause()
+            assert app.sheet.get_text("B3") == "0"
+            assert shown(app, 2, 11).plain == "B"
+            assert status(app).startswith("Redid B3")
+
+    run(scenario)
+
+
+def test_a_new_edit_discards_the_redo_history_and_clear_is_undoable(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "B3")
+            await pilot.press("delete")
+            assert app.sheet.get_text("B3") == ""
+            await pilot.press("ctrl+z")
+            await pilot.pause()
+            assert app.sheet.get_text("B3") == "95"
+
+            await type_over(pilot, "50")
+            await pilot.press("ctrl+y")
+            assert status(app) == "Nothing to redo"
+
+    run(scenario)
+
+
+def test_ctrl_z_is_ignored_while_editing(grades):
+    async def scenario():
+        app = SheetApp(grades)
+        async with app.run_test(size=(200, 40)) as pilot:
+            await goto(pilot, "B3")
+            await type_over(pilot, "0")
+            await pilot.press("up", "enter")  # Enter moved us to B4; back to B3 and edit
+            assert app.editing
+            await pilot.press("ctrl+z")
+            await pilot.pause()
+            assert app.sheet.get_text("B3") == "0"
 
     run(scenario)

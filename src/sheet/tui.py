@@ -24,7 +24,7 @@ LEGEND = (
     "[bold red]#ERR[/] error"
 )
 
-HINTS = "type to edit  [b]Enter[/b] edit  [b]Del[/b] clear  [b]^S[/b] save  [b]^Q[/b] quit"
+HINTS = "type to edit  [b]Enter[/b] edit  [b]Del[/b] clear  [b]^Z[/b] undo  [b]^S[/b] save  [b]^Q[/b]/[b]F10[/b] quit"
 
 _NAME = re.compile(r"([A-Z]+)([0-9]+)")
 _NUMBER = re.compile(r"-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
@@ -130,8 +130,11 @@ class SheetApp(App):
     """
     BINDINGS = [
         Binding("escape", "cancel_edit", "Cancel", show=False),
+        Binding("ctrl+z", "undo", "Undo", show=False),
+        Binding("ctrl+y", "redo", "Redo", show=False),
         Binding("ctrl+s", "save", "Save", show=False),
         Binding("ctrl+q", "request_quit", "Quit", show=False),
+        Binding("f10", "request_quit", "Quit", show=False),
     ]
     FLASH_SECONDS = 1.0
     MIN_COLUMN_WIDTH = 8
@@ -147,6 +150,8 @@ class SheetApp(App):
         self.editing = False
         self.dirty = False
         self._quit_armed = False
+        self._undo: list[tuple[str, str, str]] = []
+        self._redo: list[tuple[str, str, str]] = []
         self.precedents: frozenset[str] = frozenset()
         self.dependents: frozenset[str] = frozenset()
         self.flashed: frozenset[str] = frozenset()
@@ -286,10 +291,14 @@ class SheetApp(App):
         if not self.editing:
             self._apply(self.selected, "")
 
-    def _apply(self, name: str, text: str) -> None:
-        if text != self.sheet.get_text(name):
+    def _apply(self, name: str, text: str, record: bool = True) -> None:
+        old = self.sheet.get_text(name)
+        if text != old:
             self.dirty = True
             self._update_title()
+            if record:
+                self._undo.append((name, old, text))
+                self._redo.clear()
         self.sheet.set(name, text)
         self.sheet.recalculate()
         recalculated = self.sheet.last_recalculated
@@ -302,6 +311,27 @@ class SheetApp(App):
         self._set_status(message)
         self._select(name)
         self._flash(recalculated)
+
+    def action_undo(self) -> None:
+        self._replay(self._undo, self._redo, "undo", "Undid", restore_old=True)
+
+    def action_redo(self) -> None:
+        self._replay(self._redo, self._undo, "redo", "Redid", restore_old=False)
+
+    def _replay(self, source, sink, action: str, verb: str, restore_old: bool) -> None:
+        if self.editing:
+            return
+        if not source:
+            self._set_status(f"Nothing to {action}")
+            return
+        entry = source.pop()
+        sink.append(entry)
+        name, old, new = entry
+        self._apply(name, old if restore_old else new, record=False)
+        coord = self._coord(name)
+        if coord is not None:
+            self.query_one(Grid).move_cursor(row=coord.row, column=coord.column)
+        self._set_status(f"{verb} {name}  |  {self.status_text}")
 
     def _move(self, down: int, right: int) -> None:
         grid = self.query_one(Grid)
